@@ -1,0 +1,456 @@
+--- a/shell.c
++++ b/shell.c
+@@ -69,6 +69,7 @@
+ #include "input.h"
+ #include "execute_cmd.h"
+ #include "findcmd.h"
++#include "ast_embed.h"
+ 
+ #if defined (USING_BASH_MALLOC) && defined (DEBUG) && !defined (DISABLE_MALLOC_WRAPPERS)
+ #  include <malloc/shmalloc.h>
+@@ -260,12 +261,16 @@
+   { "dump-po-strings", Int, &dump_po_strings, (char **)0x0 },
+   { "dump-strings", Int, &dump_translatable_strings, (char **)0x0 },
+ #endif
++  { "dump-ast-c", Int, &dump_ast_c, (char **)0x0 },
+   { "help", Int, &want_initial_help, (char **)0x0 },
+   { "init-file", Charp, (int *)0x0, &bashrc_file },
+   { "login", Int, &make_login_shell, (char **)0x0 },
+   { "noediting", Int, &no_line_editing, (char **)0x0 },
+   { "noprofile", Int, &no_profile, (char **)0x0 },
+   { "norc", Int, &no_rc, (char **)0x0 },
++  { "pack-ast", Int, &ast_pack_mode, (char **)0x0 },
++  { "pack-blob", Int, &ast_pack_blob, (char **)0x0 },
++  { "pack-output", Charp, (int *)0x0, &ast_pack_output },
+   { "posix", Int, &posixly_correct, (char **)0x0 },
+   { "pretty-print", Int, &pretty_print_mode, (char **)0x0 },
+ #if defined (WORDEXP_OPTION)
+@@ -365,6 +370,37 @@
+ }
+ #endif /* __CYGWIN__ */
+ 
++#if defined (STANDALONE_PACKER)
++static void
++print_banner (void)
++{
++  static const char * const banner_lines[] = {
++    "[38;2;255;159;28m [38;2;255;161;31m [38;2;255;164;35m█[38;2;255;166;38m█[38;2;255;169;41m█[38;2;255;171;45m█[38;2;255;174;48m█[38;2;255;176;51m╗[38;2;255;179;54m [38;2;255;181;58m [38;2;255;184;61m█[38;2;255;186;64m█[38;2;255;189;68m█[38;2;255;191;71m█[38;2;255;193;76m█[38;2;255;196;81m█[38;2;255;198;85m█[38;2;255;200;90m╗[38;2;255;203;95m [38;2;255;205;100m█[38;2;255;208;105m█[38;2;255;210;109m█[38;2;255;212;114m█[38;2;255;215;119m█[38;2;255;217;124m█[38;2;255;219;128m█[38;2;255;222;133m█[38;2;255;224;138m╗[39m\n",
++    "[38;2;255;159;28m [38;2;255;161;31m█[38;2;255;164;35m█[38;2;255;166;38m╔[38;2;255;169;41m═[38;2;255;171;45m═[38;2;255;174;48m█[38;2;255;176;51m█[38;2;255;179;54m╗[38;2;255;181;58m [38;2;255;184;61m█[38;2;255;186;64m█[38;2;255;189;68m╔[38;2;255;191;71m═[38;2;255;193;76m═[38;2;255;196;81m═[38;2;255;198;85m═[38;2;255;200;90m╝[38;2;255;203;95m [38;2;255;205;100m╚[38;2;255;208;105m═[38;2;255;210;109m═[38;2;255;212;114m█[38;2;255;215;119m█[38;2;255;217;124m╔[38;2;255;219;128m═[38;2;255;222;133m═[38;2;255;224;138m╝[39m\n",
++    "[38;2;255;159;28m [38;2;255;161;31m█[38;2;255;164;35m█[38;2;255;166;38m█[38;2;255;169;41m█[38;2;255;171;45m█[38;2;255;174;48m█[38;2;255;176;51m█[38;2;255;179;54m║[38;2;255;181;58m [38;2;255;184;61m█[38;2;255;186;64m█[38;2;255;189;68m█[38;2;255;191;71m█[38;2;255;193;76m█[38;2;255;196;81m█[38;2;255;198;85m█[38;2;255;200;90m╗[38;2;255;203;95m [38;2;255;205;100m [38;2;255;208;105m [38;2;255;210;109m [38;2;255;212;114m█[38;2;255;215;119m█[38;2;255;217;124m║[38;2;255;219;128m [38;2;255;222;133m [38;2;255;224;138m [39m\n",
++    "[38;2;255;159;28m [38;2;255;161;31m█[38;2;255;164;35m█[38;2;255;166;38m╔[38;2;255;169;41m═[38;2;255;171;45m═[38;2;255;174;48m█[38;2;255;176;51m█[38;2;255;179;54m║[38;2;255;181;58m [38;2;255;184;61m╚[38;2;255;186;64m═[38;2;255;189;68m═[38;2;255;191;71m═[38;2;255;193;76m═[38;2;255;196;81m█[38;2;255;198;85m█[38;2;255;200;90m║[38;2;255;203;95m [38;2;255;205;100m [38;2;255;208;105m [38;2;255;210;109m [38;2;255;212;114m█[38;2;255;215;119m█[38;2;255;217;124m║[38;2;255;219;128m [38;2;255;222;133m [38;2;255;224;138m [39m\n",
++    "[38;2;255;159;28m [38;2;255;161;31m█[38;2;255;164;35m█[38;2;255;166;38m║[38;2;255;169;41m [38;2;255;171;45m [38;2;255;174;48m█[38;2;255;176;51m█[38;2;255;179;54m║[38;2;255;181;58m [38;2;255;184;61m█[38;2;255;186;64m█[38;2;255;189;68m█[38;2;255;191;71m█[38;2;255;193;76m█[38;2;255;196;81m█[38;2;255;198;85m█[38;2;255;200;90m║[38;2;255;203;95m [38;2;255;205;100m [38;2;255;208;105m [38;2;255;210;109m [38;2;255;212;114m█[38;2;255;215;119m█[38;2;255;217;124m║[38;2;255;219;128m [38;2;255;222;133m [38;2;255;224;138m [39m\n",
++    "[38;2;255;159;28m [38;2;255;161;31m╚[38;2;255;164;35m═[38;2;255;166;38m╝[38;2;255;169;41m [38;2;255;171;45m [38;2;255;174;48m╚[38;2;255;176;51m═[38;2;255;179;54m╝[38;2;255;181;58m [38;2;255;184;61m╚[38;2;255;186;64m═[38;2;255;189;68m═[38;2;255;191;71m═[38;2;255;193;76m═[38;2;255;196;81m═[38;2;255;198;85m═[38;2;255;200;90m╝[38;2;255;203;95m [38;2;255;205;100m [38;2;255;208;105m [38;2;255;210;109m [38;2;255;212;114m╚[38;2;255;215;119m═[38;2;255;217;124m╝[38;2;255;219;128m [38;2;255;222;133m [38;2;255;224;138m [39m\n",
++    "[0m[?25h[K\n",
++    (const char *)NULL
++  };
++  int i;
++  const char *p;
++
++  fputc ('\n', stderr);
++  for (i = 0; banner_lines[i]; i++)
++    {
++      for (p = banner_lines[i]; *p; p++)
++	{
++	  if (*p == '[')
++	    fputc (0x1b, stderr);
++	  fputc (*p, stderr);
++	}
++    }
++  fflush (stderr);
++}
++#endif
++
+ #if defined (NO_MAIN_ENV_ARG)
+ /* systems without third argument to main() */
+ int
+@@ -376,6 +412,7 @@
+ {
+   register int i;
+   int code, old_errexit_flag;
++  int run_embedded, packer_cli;
+ #if defined (RESTRICTED_SHELL)
+   int saverst;
+ #endif
+@@ -469,10 +506,97 @@
+   gettimeofday (&shellstart, 0);
+   shell_start_time = shellstart.tv_sec;
+ 
++  /* Check for an appended encrypted AST payload before parsing arguments.
++     A packed executable behaves like a standalone script: all arguments
++     belong to the script.  The same applies to binaries linked with a
++     generated embedded AST. */
++  ast_packed_init (argv[0]);
++  run_embedded = ast_embedded_present ();
++  running_embedded_ast = run_embedded;
++  packer_cli = 0;
++#if defined (STANDALONE_PACKER)
++  if (!run_embedded)
++    {
++      char *out;
++      int ai;
++      int on_tty;
++
++      out = (char *)NULL;
++      ai = 1;
++      on_tty = isatty (fileno (stdin));
++      if (on_tty && !(argc > 1 &&
++		      (STREQ (argv[1], "-h") || STREQ (argv[1], "--help"))))
++	print_banner ();
++      if (argc == 1 && on_tty)
++	{
++	  char pathbuf[4096];
++	  char **nargv;
++	  size_t len;
++	  struct stat sb;
++
++	  for (;;)
++	    {
++	      fputs ("请输入脚本文件路径: ", stderr);
++	      fflush (stderr);
++	      if (fgets (pathbuf, sizeof (pathbuf), stdin) == 0)
++		exit (EX_BADUSAGE);
++	      len = strlen (pathbuf);
++	      while (len > 0 &&
++		     (pathbuf[len - 1] == '\n' || pathbuf[len - 1] == '\r'))
++		pathbuf[--len] = '\0';
++	      if (len == 0)
++		continue;
++	      if (stat (pathbuf, &sb) == 0 && S_ISREG (sb.st_mode))
++		break;
++	      fprintf (stderr, "文件不存在或不是普通文件: %s\n", pathbuf);
++	    }
++	  nargv = (char **)xmalloc (3 * sizeof (char *));
++	  nargv[0] = argv[0];
++	  nargv[1] = (char *)xmalloc (len + 1);
++	  memcpy (nargv[1], pathbuf, len + 1);
++	  nargv[2] = (char *)NULL;
++	  argv = nargv;
++	  argc = 2;
++	}
++      if (argc > 1 && (STREQ (argv[1], "-h") || STREQ (argv[1], "--help")))
++	{
++	  fprintf (stderr, "usage: %s [-o OUTPUT] SCRIPT\n", argv[0]);
++	  exit (argc == 2 ? EXECUTION_SUCCESS : EX_BADUSAGE);
++	}
++      if (argc > 2 && STREQ (argv[1], "-o"))
++	{
++	  if (argc != 4)
++	    {
++	      fprintf (stderr, "usage: %s [-o OUTPUT] SCRIPT\n", argv[0]);
++	      exit (EX_BADUSAGE);
++	    }
++	  out = argv[2];
++	  ai = 3;
++	}
++      else if (argc != 2)
++	{
++	  fprintf (stderr, "usage: %s [-o OUTPUT] SCRIPT\n", argv[0]);
++	  exit (EX_BADUSAGE);
++	}
++      ast_pack_mode = 1;
++      ast_pack_blob = 0;
++      ast_pack_output = out;
++      arg_index = ai;
++      packer_cli = 1;
++    }
++#endif
++  if (run_embedded)
++    {
++      arg_index = 1;
++      if (arg_index > argc)
++	arg_index = argc;
++    }
++
+   /* Parse argument flags from the input line. */
+ 
+   /* Find full word arguments first. */
+-  arg_index = parse_long_options (argv, arg_index, argc);
++  if (!run_embedded && !packer_cli)
++    arg_index = parse_long_options (argv, arg_index, argc);
+   
+   if (want_initial_help)
+     {
+@@ -490,7 +614,8 @@
+ 
+   /* All done with full word options; do standard shell option parsing.*/
+   this_command_name = shell_name;	/* for error reporting */
+-  arg_index = parse_shell_options (argv, arg_index, argc);
++  if (!run_embedded && !packer_cli)
++    arg_index = parse_shell_options (argv, arg_index, argc);
+ 
+   /* If user supplied the "--login" (or -l) flag, then set and invert
+      LOGIN_SHELL. */
+@@ -538,7 +663,8 @@
+      Refer to Posix.2, the description of the `sh' utility. */
+ 
+   if (forced_interactive ||		/* -i flag */
+-      (!command_execution_string &&	/* No -c command and ... */
++      (!run_embedded &&			/* Not an embedded script binary */
++       !command_execution_string &&	/* No -c command and ... */
+        wordexp_only == 0 &&		/* No --wordexp and ... */
+        ((arg_index == argc) ||		/*   no remaining args or... */
+ 	read_from_stdin) &&		/*   -s flag with args, and */
+@@ -695,7 +821,7 @@
+     ;			/* nothing yet */
+   else if (command_execution_string)
+     arg_index = bind_args (argv, arg_index, argc, 0);	/* $0 ... $n */
+-  else if (arg_index != argc && read_from_stdin == 0)
++  else if (!run_embedded && arg_index != argc && read_from_stdin == 0)
+     {
+       shell_script_filename = argv[arg_index++];
+       arg_index = bind_args (argv, arg_index, argc, 1);	/* $1 ... $n */
+@@ -703,9 +829,17 @@
+   else
+     arg_index = bind_args (argv, arg_index, argc, 1);	/* $1 ... $n */
+ 
++  if ((dump_ast_c || ast_pack_mode) && shell_script_filename == 0)
++    {
++      report_error (_("%s: requires a script filename"),
++		    ast_pack_mode ? "--pack-ast" : "--dump-ast-c");
++      exit (EX_BADUSAGE);
++    }
++
+   /* The startup files are run with `set -e' temporarily disabled. */
+   ssh_reading_startup_files = 0;		/* paranoia */
+-  if (locally_skip_execution == 0 && running_setuid == 0)
++  if (locally_skip_execution == 0 && running_setuid == 0 &&
++      dump_ast_c == 0 && ast_pack_mode == 0 && run_embedded == 0)
+     {
+       char *t;
+ 
+@@ -774,8 +908,32 @@
+     }
+ 
+   /* Get possible input filename and set up default_buffered_input or
+-     default_input as appropriate. */
+-  if (shell_script_filename)
++     default_input as appropriate.  Embedded executables get their top-level
++     commands from compiled-in AST builders instead of an input stream. */
++  if (run_embedded)
++    {
++      reading_shell_script = 1;
++#if defined (ARRAY_VARS)
++      SHELL_VAR *funcname_v, *bash_source_v, *bash_lineno_v;
++      ARRAY *funcname_a, *bash_source_a, *bash_lineno_a;
++      char *t;
++
++      GET_ARRAY_FROM_VAR ("FUNCNAME", funcname_v, funcname_a);
++      GET_ARRAY_FROM_VAR ("BASH_SOURCE", bash_source_v, bash_source_a);
++      GET_ARRAY_FROM_VAR ("BASH_LINENO", bash_lineno_v, bash_lineno_a);
++      if (bash_source_a)
++	push_source (bash_source_a, dollar_vars[0]);
++      if (bash_lineno_a)
++	{
++	  t = itos (executing_line_number ());
++	  array_push (bash_lineno_a, t);
++	  free (t);
++	}
++      if (funcname_a)
++	array_push (funcname_a, "main");
++#endif
++    }
++  else if (shell_script_filename)
+     open_shell_script (shell_script_filename);
+   else if (interactive == 0)
+     {
+@@ -789,7 +947,8 @@
+        option shall be assumed." */
+     read_from_stdin = 1;
+ 
+-  set_bash_input ();
++  if (!run_embedded)
++    set_bash_input ();
+ 
+   if (debugging_mode && locally_skip_execution == 0 && running_setuid == 0 && (reading_shell_script || interactive_shell == 0))
+     start_debugger ();
+@@ -822,6 +981,41 @@
+ 
+   shell_initialized = 1;
+ 
++  if (ast_pack_mode)
++    {
++      char *outpath, *allocated;
++      int st;
++
++      outpath = ast_pack_output;
++      allocated = (char *)NULL;
++      if (outpath == 0)
++	{
++	  size_t len = strlen (shell_script_filename) + sizeof (".ast");
++	  allocated = (char *)xmalloc (len);
++	  sprintf (allocated, "%s.ast", shell_script_filename);
++	  outpath = allocated;
++	}
++#if defined (STANDALONE_PACKER)
++      st = ast_pack_standalone_script (outpath, shell_script_filename, argv[0]);
++#else
++      st = ast_pack_blob
++	? ast_pack_blob_script (outpath, argv[0])
++	: ast_pack_script (outpath, argv[0]);
++#endif
++      FREE (allocated);
++      if (st != 0)
++	exit_shell (st == 2 ? EX_BADSYNTAX : EXECUTION_FAILURE);
++      exit_shell (EXECUTION_SUCCESS);
++    }
++
++  if (dump_ast_c)
++    {
++      int ast_status;
++
++      ast_status = ast_dump_script_c (stdout);
++      exit_shell (ast_status ? ast_status : EXECUTION_SUCCESS);
++    }
++
+   if (pretty_print_mode && interactive_shell)
+     {
+       internal_warning (_("pretty-printing mode ignored in interactive shells"));
+@@ -831,6 +1025,12 @@
+     exit_shell (pretty_print_loop ());
+ 
+   /* Read commands until exit condition. */
++  if (run_embedded)
++    {
++      if (ast_packed_present () && ast_packed_load () != 0)
++	exit_shell (EXECUTION_FAILURE);
++      running_embedded_ast = 1;
++    }
+   reader_loop ();
+   exit_shell (last_command_exit_value);
+ }
+@@ -1960,9 +2160,9 @@
+      functions from the environment if we are running in privileged or
+      restricted mode or if the shell is running setuid. */
+ #if defined (RESTRICTED_SHELL)
+-  initialize_shell_variables (shell_environment, privileged_mode||restricted||should_be_restricted||running_setuid);
++  initialize_shell_variables (shell_environment, privileged_mode||restricted||should_be_restricted||running_setuid||running_embedded_ast);
+ #else
+-  initialize_shell_variables (shell_environment, privileged_mode||running_setuid);
++  initialize_shell_variables (shell_environment, privileged_mode||running_setuid||running_embedded_ast);
+ #endif
+ 
+   /* Initialize the data structures for storing and running jobs. */
+@@ -1978,11 +2178,11 @@
+      running in privileged or restricted mode or if the shell is running
+      setuid. */
+ #if defined (RESTRICTED_SHELL)
+-  initialize_shell_options (privileged_mode||restricted||should_be_restricted||running_setuid);
+-  initialize_bashopts (privileged_mode||restricted||should_be_restricted||running_setuid);
++  initialize_shell_options (privileged_mode||restricted||should_be_restricted||running_setuid||running_embedded_ast);
++  initialize_bashopts (privileged_mode||restricted||should_be_restricted||running_setuid||running_embedded_ast);
+ #else
+-  initialize_shell_options (privileged_mode||running_setuid);
+-  initialize_bashopts (privileged_mode||running_setuid);
++  initialize_shell_options (privileged_mode||running_setuid||running_embedded_ast);
++  initialize_bashopts (privileged_mode||running_setuid||running_embedded_ast);
+ #endif
+ }
+ 
+--- a/eval.c
++++ b/eval.c
+@@ -43,6 +43,7 @@
+ 
+ #include "input.h"
+ #include "execute_cmd.h"
++#include "ast_embed.h"
+ 
+ #if defined (HISTORY)
+ #  include "bashhist.h"
+@@ -55,6 +56,27 @@
+ static void send_pwd_to_eterm (void);
+ static sighandler alrm_catcher (int);
+ 
++static int embedded_ast_index = 0;
++
++/* Supply the next top-level command from the compiled-in AST builders.
++   Each call constructs a fresh tree, so reader_loop disposes it normally. */
++static int
++read_embedded_command (void)
++{
++  int count;
++
++  count = ast_embedded_count ();
++  if (embedded_ast_index >= count)
++    {
++      global_command = (COMMAND *)NULL;
++      EOF_Reached = EOF;
++      return 0;
++    }
++
++  global_command = ast_embedded_command (embedded_ast_index++);
++  return (global_command == 0);
++}
++
+ /* Read and execute commands until EOF is reached.  This assumes that
+    the input source has already been initialized. */
+ int
+@@ -69,6 +91,9 @@
+ 
+   our_indirection_level = ++indirection_level;
+ 
++  if (running_embedded_ast)
++    embedded_ast_index = 0;
++
+   if (just_one_command)
+     reset_readahead_token ();
+ 
+@@ -144,7 +169,7 @@
+       (void) alloca (0);
+ #endif
+ 
+-      if (read_command () == 0)
++      if ((running_embedded_ast ? read_embedded_command () : read_command ()) == 0)
+ 	{
+ 	  if (interactive_shell == 0 && read_but_dont_execute)
+ 	    {
+--- a/Makefile.in
++++ b/Makefile.in
+@@ -525,9 +525,17 @@
+ 
+ ARRAY_O = @ARRAY_O@
+ 
++# Object implementing the AST payload cipher/loader.  The packer can
++# override this with an OLLVM-obfuscated build for packed executables.
++SHELL_OBJ = shell.o
++AST_PACK_OBJ = ast_pack.o
++OLLVM_CC ?= /opt/ollvm-pluto/bin/clang
++OLLVM_PASSES ?= sub,mba,bcf,idc,gle
++
+ # Matching object files.
+-OBJECTS	 = shell.o eval.o y.tab.o general.o make_cmd.o print_cmd.o \
++OBJECTS	 = $(SHELL_OBJ) eval.o y.tab.o general.o make_cmd.o print_cmd.o \
+ 	   dispose_cmd.o execute_cmd.o variables.o copy_cmd.o error.o \
++	   ast_embed.o $(AST_PACK_OBJ) \
+ 	   expr.o flags.o $(JOBS_O) subst.o hashcmd.o hashlib.o mailcheck.o \
+ 	   trap.o input.o unwind_prot.o pathexp.o sig.o test.o version.o \
+ 	   alias.o $(ARRAY_O) arrayfunc.o assoc.o braces.o bracecomp.o bashhist.o \
+@@ -630,9 +638,12 @@
+ .made: $(Program) bashbug $(SUPPORT_DIR)/man2html$(EXEEXT)
+ 	@echo "$(Program) last made for a $(Machine) running $(OS)" >.made
+ 
+-$(Program): $(OBJECTS) $(BUILTINS_DEP) $(LIBDEP) .build
++# Optional generated object file containing compiled-in AST builders.
++EMBEDDED_AST_OBJ =
++
++$(Program): $(OBJECTS) $(EMBEDDED_AST_OBJ) $(BUILTINS_DEP) $(LIBDEP) .build
+ 	$(RM) $@
+-	$(CC) $(BUILTINS_LDFLAGS) $(LIBRARY_LDFLAGS) $(LDFLAGS) -o $(Program) $(OBJECTS) $(LIBS)
++	$(CC) $(BUILTINS_LDFLAGS) $(LIBRARY_LDFLAGS) $(LDFLAGS) -o $(Program) $(OBJECTS) $(EMBEDDED_AST_OBJ) $(LIBS)
+ 	ls -l $(Program)
+ 	-$(SIZE) $(Program)
+ 
+@@ -1157,6 +1168,14 @@
+ error.o: input.h execute_cmd.h 
+ error.o: $(BASHINCDIR)/ocache.h $(BASHINCDIR)/chartypes.h assoc.h
+ error.o: $(BASHINCDIR)/unlocked-io.h
++ast_embed.o: config.h bashtypes.h shell.h command.h execute_cmd.h ast_embed.h
++ast_embed.o: $(BASHINCDIR)/ansi_stdlib.h ${BASHINCDIR}/ocache.h
++ast_pack.o: config.h bashtypes.h shell.h command.h execute_cmd.h ast_embed.h
++ast_pack.o: $(BASHINCDIR)/ansi_stdlib.h ${BASHINCDIR}/ocache.h
++ast_pack.ollvm.o: ast_pack.c ast_embed.h config.h Makefile
++	$(OLLVM_CC) $(CCFLAGS) -fPIE -fvisibility=hidden -mllvm -passes=$(OLLVM_PASSES) -c -o $@ ast_pack.c
++shell_standalone.o: shell.c config.h config-top.h shell.h command.h ast_embed.h Makefile
++	$(CC) $(CCFLAGS) -DSTANDALONE_PACKER -c -o $@ shell.c
+ eval.o: config.h bashansi.h ${BASHINCDIR}/ansi_stdlib.h trap.h flags.h ${DEFSRC}/common.h
+ eval.o: shell.h syntax.h config.h bashjmp.h ${BASHINCDIR}/posixjmp.h command.h ${BASHINCDIR}/stdc.h error.h
+ eval.o: general.h xmalloc.h bashtypes.h variables.h arrayfunc.h conftypes.h array.h hashlib.h

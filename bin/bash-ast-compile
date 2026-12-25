@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# bash-ast-compile -- compile a bash script's parser AST into a bash binary.
+#
+# Usage: bash-ast-compile [-o OUTPUT] [-S] SCRIPT
+#
+# Unencrypted AST-inline alternative: the script's parsed AST is emitted as C
+# builder code and linked into a copy of bash.  Kept for testing/debugging;
+# use bin/packer for the hardened encrypted packer executable.
+
+set -euo pipefail
+
+usage() {
+  echo "usage: ${0##*/} [-o OUTPUT] [-S] SCRIPT" >&2
+  exit 2
+}
+
+output=
+keep_c=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -o)
+      [ $# -ge 2 ] || usage
+      output=$2
+      shift 2
+      ;;
+    -o*)
+      output=${1#-o}
+      shift
+      ;;
+    -S|--keep-c)
+      keep_c=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      echo "${0##*/}: unknown option: $1" >&2
+      usage
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+[ $# -eq 1 ] || usage
+
+script=$1
+[ -f "$script" ] || { echo "${0##*/}: $script: not a regular file" >&2; exit 1; }
+
+case $script in
+  /*) script_abs=$script ;;
+  *) script_abs=$(pwd)/$script ;;
+esac
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+work=$root/build/bash-5.3
+
+if [ -z "$output" ]; then
+  base=$(basename "$script")
+  base=${base%.sh}
+  output=./$base
+  if [ "$output" = "$script" ]; then
+    output=./$base.bin
+  fi
+fi
+case $output in
+  /*) out_abs=$output ;;
+  *) out_abs=$(pwd)/$output ;;
+esac
+out_dir=$(dirname "$out_abs")
+[ -d "$out_dir" ] || { echo "${0##*/}: $out_dir: no such directory" >&2; exit 1; }
+
+if [ "$out_abs" = "$work/bash" ] || [ "$out_abs" = "$work/bash.bin" ]; then
+  echo "${0##*/}: refusing to overwrite the host compiler $work/bash" >&2
+  exit 1
+fi
+if [ "$out_abs" = "$script_abs" ]; then
+  echo "${0##*/}: refusing to overwrite the input script" >&2
+  exit 1
+fi
+
+mkdir -p "$root/build"
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/bash-ast-compile.XXXXXX")
+genbase=embedded_ast_gen_$$
+gentmp=0
+cleanup() {
+  rm -rf "$tmpdir"
+  if [ "$gentmp" = 1 ]; then
+    rm -f "$work/$genbase.c" "$work/$genbase.o"
+  fi
+}
+trap cleanup EXIT
+
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$root/build/.packer.lock"
+  flock 9
+fi
+
+"$root/scripts/prepare-source.sh"
+
+if [ ! -f "$work/Makefile" ]; then
+  (cd "$work" && ./configure --quiet) >"$tmpdir/configure.log" 2>&1 || {
+    cat "$tmpdir/configure.log" >&2
+    echo "${0##*/}: configure failed" >&2
+    exit 1
+  }
+fi
+
+if ! make -C "$work" -j"${JOBS:-$(nproc 2>/dev/null || echo 2)}" bash >"$tmpdir/build.log" 2>&1; then
+  cat "$tmpdir/build.log" >&2
+  echo "${0##*/}: building host bash failed" >&2
+  exit 1
+fi
+
+if ! env -u BASH_ENV -u ENV -u POSIXLY_CORRECT \
+     "$work/bash" --norc --noprofile --dump-ast-c "$script_abs" \
+     >"$tmpdir/embedded_ast.c" 2>"$tmpdir/dump.err"; then
+  cat "$tmpdir/dump.err" >&2
+  echo "${0##*/}: failed to parse $script" >&2
+  exit 1
+fi
+if [ -s "$tmpdir/dump.err" ]; then
+  cat "$tmpdir/dump.err" >&2
+fi
+
+if [ -n "$keep_c" ]; then
+  kept=${output}.ast.c
+  cp "$tmpdir/embedded_ast.c" "$kept"
+  echo "${0##*/}: wrote $kept" >&2
+fi
+
+gentmp=1
+cp "$tmpdir/embedded_ast.c" "$work/$genbase.c"
+if ! make -C "$work" "$genbase.o" >"$tmpdir/gen.log" 2>&1; then
+  cat "$tmpdir/gen.log" >&2
+  echo "${0##*/}: compiling generated AST failed" >&2
+  exit 1
+fi
+
+rm -f "$out_abs"
+if ! make -C "$work" -s "Program=$out_abs" "EMBEDDED_AST_OBJ=$genbase.o" "$out_abs" \
+     >"$tmpdir/link.log" 2>&1; then
+  cat "$tmpdir/link.log" >&2
+  echo "${0##*/}: linking embedded bash failed" >&2
+  exit 1
+fi
+
+chmod +x "$out_abs"
+echo "${0##*/}: wrote $out_abs" >&2

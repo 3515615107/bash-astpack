@@ -1,0 +1,5 @@
+# Isolated bash build tree and build logs/artifacts
+build/
+*.o
+*.log
+.packer.lock
